@@ -25,6 +25,7 @@ The default `AGENTIC_BACKEND` value is `http://localhost:8000/agent/stream`.
 | Var                              | Required | Purpose                                                       |
 |----------------------------------|----------|---------------------------------------------------------------|
 | `AGENTIC_BACKEND`                | yes      | Full URL to the backend SSE endpoint (`/agent/stream`)        |
+| `APIM_SUBSCRIPTION_KEY`          | optional | APIM `Ocp-Apim-Subscription-Key` header value; required when `AGENTIC_BACKEND` is an APIM endpoint |
 | `WEBSITES_PORT`                  | optional | `8000` for App Service                                        |
 | `SCM_DO_BUILD_DURING_DEPLOYMENT` | optional | `true` for App Service builds                                 |
 | `dismissSSEafteranswer`          | optional | `true` drops per-task expanders from chat history once the final answer arrives (default `false`) |

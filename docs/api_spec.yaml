@@ -1,4 +1,4 @@
-openapi: 3.0.3
+openapi: 3.0.1
 info:
   title: MAF Agentic SSE Backend API
   description: |
@@ -28,14 +28,8 @@ info:
     name: MIT
 
 servers:
-  - url: http://localhost:8000
-    description: Local development server
-  - url: https://{backend-service}.azurewebsites.net
+  - url: https://agenticbackend-f5hfdcbqhhfaf9fb.eastasia-01.azurewebsites.net
     description: Azure App Service deployment
-    variables:
-      backend-service:
-        default: your-backend-service
-        description: Azure App Service name
 
 tags:
   - name: Health
@@ -95,6 +89,8 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/AgentRequest'
+            example:
+              message: "What is the weather in Tokyo right now?"
             examples:
               new_conversation:
                 summary: Start a new conversation
@@ -120,36 +116,6 @@ paths:
               schema:
                 type: string
                 description: Server-Sent Events stream of `SSEEvent` payloads.
-              examples:
-                example_stream:
-                  summary: Abbreviated example stream
-                  value: |
-                    event: thread_id
-                    data: {"thread_id":"9d8c6f7e-1234-4abc-9def-0123456789ab"}
-
-                    event: plan
-                    data: {"tasks":[{"id":"t1","agent":"Researcher","description":"Fetch weather in Tokyo","depends_on":[]}]}
-
-                    event: task_started
-                    data: {"task_id":"t1","agent":"Researcher"}
-
-                    event: task_token
-                    data: {"task_id":"t1","delta":"The current"}
-
-                    event: task_completed
-                    data: {"task_id":"t1","result":"The current temperature in Tokyo is **22 °C**."}
-
-                    event: summary_token
-                    data: {"delta":"Tokyo is currently"}
-
-                    event: summary_completed
-                    data: {"text":"Tokyo is currently **22 °C** with clear skies."}
-
-                    event: critique
-                    data: {"groundedness":5,"accuracy":5,"rationale":"Answer matches worker output."}
-
-                    event: done
-                    data: {}
           headers:
             Cache-Control:
               schema:
@@ -173,6 +139,8 @@ components:
       type: object
       required:
         - message
+      example:
+        message: "What is the weather in Tokyo right now?"
       properties:
         message:
           type: string
@@ -324,44 +292,8 @@ components:
               loc:
                 type: array
                 items:
-                  oneOf:
-                    - type: string
-                    - type: integer
+                  type: string
               msg:
                 type: string
               type:
                 type: string
-
-x-implementation-notes:
-  sse_event_order:
-    - thread_id
-    - plan
-    - "task_started / task_token* / task_completed (one set per task, interleaved across workers)"
-    - "summary_token* / summary_completed"
-    - critique
-    - "error (optional, only on failure)"
-    - done
-
-  cors:
-    allow_origins: "*"
-    allow_methods: "*"
-    allow_headers: "*"
-    allow_credentials: true
-    note: Restrict origins in production deployments.
-
-  environment_variables:
-    required:
-      AZURE_OPENAI_ENDPOINT: Azure OpenAI endpoint URL (or APIM gateway URL).
-    optional:
-      AZURE_OPENAI_DEPLOYMENT: Chat deployment name. Defaults to `gpt-4o`.
-      AZURE_OPENAI_API_VERSION: API version. Defaults to `2024-10-21`.
-      AZURE_OPENAI_API_KEY: API key. If unset, `DefaultAzureCredential` is used.
-      APPLICATIONINSIGHTS_CONNECTION_STRING: Enables OpenTelemetry export.
-      DEBUG_OPENAI: Set to `1` to enable HTTP-level OpenAI SDK logging.
-
-  deployment:
-    local_development:
-      command: "uvicorn main:app --reload --port 8000"
-    azure_app_service:
-      port: 8000
-      startup_command: "gunicorn -w 2 -k uvicorn.workers.UvicornWorker -b 0.0.0.0:8000 main:app"

@@ -136,6 +136,31 @@ Clone and follow:
 
 ---
 
+## Best-practice deployment settings (Always On · ARR · Timeout)
+
+The right hosting toggles differ per tier because each tier holds a different kind of connection. The Streamlit **frontend** keeps a long-lived browser WebSocket + per-user UI state, so its toggles are **mandatory**; the FastAPI **backend** only serves a stateless SSE response, so its toggles are **recommendations**; **APIM** just needs to forward `text/event-stream` unbuffered.
+
+### App Service (Frontend & Backend)
+
+In the Portal: **App Service → Settings → Configuration → General settings**.
+
+| Tier | Always On | Session affinity (ARR cookie) | Idle timeout |
+|---|---|---|---|
+| **Frontend** (Streamlit) | **On — mandatory.** Worker is unloaded after ~20 min idle; without it the first click after idling drops the WebSocket and the turn never reaches the browser. | **On — mandatory.** Per-user `st.session_state` lives on one worker; without sticky sessions the POST and WebSocket land on different workers — the **#1 cause** of "Send button does nothing". | **No change.** The ~230 s limit is an *idle* timer that resets on every SSE event, so a continuously streaming turn never times out. |
+| **Backend** (FastAPI/SSE) | **On — recommended, not required.** Avoids cold-start latency on the first request; not SSE-specific. Not available on Free/Shared tiers. | **Off is fine** for single-turn; **On only partially** helps multi-turn. `thread_store` is an in-memory dict and `gunicorn -w 2` runs two workers, so the real fix for multi-turn history is an external store (Redis / Cosmos DB), not ARR. | **No change.** Same 230 s idle timer; `main.py` already sets `Cache-Control: no-cache` and `X-Accel-Buffering: no` so nothing buffers the stream. |
+
+### APIM (AI gateway)
+
+| Setting | Recommended | Why |
+|---|---|---|
+| **Response buffering / caching** | **Disabled** | APIM must forward `text/event-stream` unchanged so each SSE event reaches the frontend with the same latency it had in the backend. Caching or buffering breaks live streaming. |
+| **Backend timeout** | **Leave default (~300 s of silence)** | Already matches App Service's idle behavior. Only raise it if your backend has long *silent* gaps — and prefer emitting an SSE `: keep-alive` heartbeat over bumping the timeout. |
+| **Subscription key** (`Ocp-Apim-Subscription-Key`) | **Required** | The frontend must send the subscription key on every call; APIM rejects unkeyed requests with `401`. Not a streaming toggle, but the most common cause of a "working locally, 401 through APIM" gap. |
+
+> For the full reasoning (symptoms, CLI commands, and the keep-alive heartbeat pattern), see [frontend/README_AppService.md](/frontend/README_AppService.md) and [backend/README_AppService.md](/backend/README_AppService.md).
+
+---
+
 ## References
 
 - [Microsoft Agent Framework (Python)](https://learn.microsoft.com/agent-framework/)

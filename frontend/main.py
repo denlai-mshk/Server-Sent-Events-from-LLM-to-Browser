@@ -9,6 +9,10 @@ from dotenv import load_dotenv
 load_dotenv()
 
 agentic_backend = os.getenv("AGENTIC_BACKEND", "http://localhost:8000/agent/stream")
+APIM_SUBSCRIPTION_KEY = os.getenv("APIM_SUBSCRIPTION_KEY", "").strip()
+BACKEND_HEADERS: dict[str, str] = (
+    {"Ocp-Apim-Subscription-Key": APIM_SUBSCRIPTION_KEY} if APIM_SUBSCRIPTION_KEY else {}
+)
 DISMISS_SSE_AFTER_ANSWER = os.getenv("dismissSSEafteranswer", "false").strip().lower() in (
     "1",
     "true",
@@ -86,7 +90,13 @@ def stream_turn(message: str, thread_id: str | None, container) -> tuple[str, st
     render_todo()
 
     try:
-        with requests.post(agentic_backend, json=payload, stream=True, timeout=300) as resp:
+        with requests.post(
+            agentic_backend,
+            json=payload,
+            headers=BACKEND_HEADERS,
+            stream=True,
+            timeout=300,
+        ) as resp:
             resp.raise_for_status()
             for event, data in _parse_sse(resp.iter_lines(decode_unicode=False)):
                 if event == "thread_id":
