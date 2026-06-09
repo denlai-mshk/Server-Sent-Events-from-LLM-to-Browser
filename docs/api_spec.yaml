@@ -28,7 +28,7 @@ info:
     name: MIT
 
 servers:
-  - url: https://agenticbackend-f5hfdcbqhhfaf9fb.eastasia-01.azurewebsites.net
+  - url: https://{yourappserviceendpoint}.azurewebsites.net
     description: Azure App Service deployment
 
 tags:
