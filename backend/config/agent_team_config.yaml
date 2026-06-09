@@ -1,0 +1,17 @@
+PLANNER_USER_TEMPLATE: |
+  User question:
+  {user_message}
+
+  Produce the to-do list now.
+
+CRITIC_USER_TEMPLATE: |
+  User question:
+  {user_message}
+
+  Worker results:
+  {worker_results}
+
+  Final answer (from Summarizer):
+  {final_answer}
+
+  Score it now.

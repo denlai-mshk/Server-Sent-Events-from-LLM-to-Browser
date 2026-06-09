@@ -1,0 +1,8 @@
+# Requires Python 3.12
+# Direct dependencies only; transitives resolved by pip.
+# Versions pinned to what is currently installed in frontend/.venv.
+
+streamlit==1.58.0
+requests==2.34.2
+python-dotenv==1.2.2
+

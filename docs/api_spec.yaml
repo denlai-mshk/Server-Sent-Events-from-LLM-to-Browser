@@ -1,0 +1,367 @@
+openapi: 3.0.3
+info:
+  title: MAF Agentic SSE Backend API
+  description: |
+    FastAPI backend for the Multi-AI Agents Solution Accelerator. Exposes a
+    single Server-Sent Events (SSE) endpoint that drives a
+    Planner -> dependency-aware Workers -> Summarizer -> Critic pipeline built
+    on the Microsoft Agent Framework. Token-level streams from every stage are
+    forwarded to the client as discrete SSE events.
+
+    **Endpoints**
+    - `GET  /ping`         — liveness check
+    - `POST /agent/stream` — SSE stream of the full agentic turn
+
+    **CORS**
+    - All origins, methods, and headers are allowed. Restrict in production.
+
+    **Authentication**
+    - The FastAPI endpoints themselves do not require authentication. In
+      production, place an authenticating gateway (e.g. Azure API Management
+      with a subscription key) in front of the service.
+    - Outbound calls from the backend to Azure OpenAI use either
+      `DefaultAzureCredential` or `AZURE_OPENAI_API_KEY`.
+  version: 2.0.0
+  contact:
+    name: Solution Accelerator Team
+  license:
+    name: MIT
+
+servers:
+  - url: http://localhost:8000
+    description: Local development server
+  - url: https://{backend-service}.azurewebsites.net
+    description: Azure App Service deployment
+    variables:
+      backend-service:
+        default: your-backend-service
+        description: Azure App Service name
+
+tags:
+  - name: Health
+    description: Liveness and monitoring endpoints
+  - name: Agent
+    description: Multi-agent SSE streaming endpoint
+
+paths:
+  /ping:
+    get:
+      tags:
+        - Health
+      summary: Liveness check
+      description: Returns the current UTC server timestamp.
+      operationId: ping
+      responses:
+        '200':
+          description: Service is alive.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ping]
+                properties:
+                  ping:
+                    type: string
+                    description: UTC timestamp formatted as `YY-MM-DD HH:MM:SS`.
+                    example: "26-06-08 14:30:45"
+
+  /agent/stream:
+    post:
+      tags:
+        - Agent
+      summary: Run the agentic workflow and stream results as SSE
+      description: |
+        Accepts a user `message` (and optional `thread_id` to continue a
+        conversation) and returns an open `text/event-stream` response. The
+        connection is held for the full duration of the turn (Planner ->
+        Workers -> Summarizer -> Critic) and is terminated by a `done` event.
+
+        **Event ordering**
+        1. `thread_id` — emitted first; the client should persist this value
+           and pass it back as `thread_id` in subsequent requests to continue
+           the conversation.
+        2. `plan` — the to-do list produced by the Planner.
+        3. For each task, interleaved across concurrent workers:
+           `task_started` -> one or more `task_token` -> `task_completed`.
+        4. One or more `summary_token` -> `summary_completed`.
+        5. `critique` — groundedness / accuracy scores from the Critic.
+        6. Optional `error` if the workflow raised an exception (HTTP status
+           still returns `200` because the connection is already open).
+        7. `done` — always the final event; clients should close the stream.
+      operationId: agentStream
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentRequest'
+            examples:
+              new_conversation:
+                summary: Start a new conversation
+                value:
+                  message: "What is the weather in Tokyo right now?"
+              continue_conversation:
+                summary: Continue an existing conversation
+                value:
+                  message: "Now email Alice a summary."
+                  thread_id: "9d8c6f7e-1234-4abc-9def-0123456789ab"
+      responses:
+        '200':
+          description: |
+            SSE stream. Each event is encoded as:
+            ```
+            event: <type>
+            data: <json>
+
+            ```
+            See `SSEEvent` schemas below for per-type payloads.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: Server-Sent Events stream of `SSEEvent` payloads.
+              examples:
+                example_stream:
+                  summary: Abbreviated example stream
+                  value: |
+                    event: thread_id
+                    data: {"thread_id":"9d8c6f7e-1234-4abc-9def-0123456789ab"}
+
+                    event: plan
+                    data: {"tasks":[{"id":"t1","agent":"Researcher","description":"Fetch weather in Tokyo","depends_on":[]}]}
+
+                    event: task_started
+                    data: {"task_id":"t1","agent":"Researcher"}
+
+                    event: task_token
+                    data: {"task_id":"t1","delta":"The current"}
+
+                    event: task_completed
+                    data: {"task_id":"t1","result":"The current temperature in Tokyo is **22 °C**."}
+
+                    event: summary_token
+                    data: {"delta":"Tokyo is currently"}
+
+                    event: summary_completed
+                    data: {"text":"Tokyo is currently **22 °C** with clear skies."}
+
+                    event: critique
+                    data: {"groundedness":5,"accuracy":5,"rationale":"Answer matches worker output."}
+
+                    event: done
+                    data: {}
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-cache
+            X-Accel-Buffering:
+              schema:
+                type: string
+                example: "no"
+              description: Hint to reverse proxies to disable response buffering.
+        '422':
+          description: Validation error — invalid request body.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationError'
+
+components:
+  schemas:
+    AgentRequest:
+      type: object
+      required:
+        - message
+      properties:
+        message:
+          type: string
+          description: User prompt for the agentic workflow.
+          minLength: 1
+          example: "What is the weather in Tokyo, convert 25C to F, and email Alice a summary?"
+        thread_id:
+          type: string
+          nullable: true
+          description: |
+            Conversation thread identifier. Pass `null` (or omit) to start a
+            new conversation; pass the value returned by a previous
+            `thread_id` event to continue an existing one. The backend
+            accepts any non-empty string; new threads are assigned a UUIDv4.
+          example: "9d8c6f7e-1234-4abc-9def-0123456789ab"
+
+    # ----- SSE event payloads -----
+
+    ThreadIdEvent:
+      type: object
+      description: First event of every stream. Carries the thread identifier.
+      required: [thread_id]
+      properties:
+        thread_id:
+          type: string
+
+    PlanEvent:
+      type: object
+      description: The to-do list produced by the Planner.
+      required: [tasks]
+      properties:
+        tasks:
+          type: array
+          items:
+            $ref: '#/components/schemas/Task'
+
+    Task:
+      type: object
+      required: [id, agent, description, depends_on]
+      properties:
+        id:
+          type: string
+          description: Short unique task id (e.g. `t1`, `t2`).
+          example: "t1"
+        agent:
+          type: string
+          enum: [Researcher, Calculator, Communicator, Writer]
+          description: Worker agent assigned to the task.
+        description:
+          type: string
+          description: One-sentence description of what the worker should do.
+        depends_on:
+          type: array
+          items:
+            type: string
+          description: |
+            Ids of earlier tasks whose runtime output this task needs.
+            Empty when the task can run in parallel with its siblings.
+
+    TaskStartedEvent:
+      type: object
+      description: Emitted when a worker begins executing a task.
+      required: [task_id, agent]
+      properties:
+        task_id:
+          type: string
+        agent:
+          type: string
+          enum: [Researcher, Calculator, Communicator, Writer]
+
+    TaskTokenEvent:
+      type: object
+      description: One streamed chunk of a worker's output.
+      required: [task_id, delta]
+      properties:
+        task_id:
+          type: string
+        delta:
+          type: string
+
+    TaskCompletedEvent:
+      type: object
+      description: Emitted when a worker finishes; carries the full task output.
+      required: [task_id, result]
+      properties:
+        task_id:
+          type: string
+        result:
+          type: string
+
+    SummaryTokenEvent:
+      type: object
+      description: One streamed chunk of the final answer from the Summarizer.
+      required: [delta]
+      properties:
+        delta:
+          type: string
+
+    SummaryCompletedEvent:
+      type: object
+      description: Full text of the Summarizer's final answer.
+      required: [text]
+      properties:
+        text:
+          type: string
+
+    CritiqueEvent:
+      type: object
+      description: Critic's evaluation of the final answer (1-5 scale).
+      required: [groundedness, accuracy, rationale]
+      properties:
+        groundedness:
+          type: integer
+          minimum: 1
+          maximum: 5
+        accuracy:
+          type: integer
+          minimum: 1
+          maximum: 5
+        rationale:
+          type: string
+
+    ErrorEvent:
+      type: object
+      description: |
+        Emitted when the workflow raises an exception. The HTTP response
+        itself still returns `200` because the SSE connection is already
+        open.
+      required: [message]
+      properties:
+        message:
+          type: string
+
+    DoneEvent:
+      type: object
+      description: Final event of every stream. Clients should close the connection.
+
+    # ----- Errors -----
+
+    ValidationError:
+      type: object
+      description: FastAPI / Pydantic validation error response.
+      properties:
+        detail:
+          type: array
+          items:
+            type: object
+            properties:
+              loc:
+                type: array
+                items:
+                  oneOf:
+                    - type: string
+                    - type: integer
+              msg:
+                type: string
+              type:
+                type: string
+
+x-implementation-notes:
+  sse_event_order:
+    - thread_id
+    - plan
+    - "task_started / task_token* / task_completed (one set per task, interleaved across workers)"
+    - "summary_token* / summary_completed"
+    - critique
+    - "error (optional, only on failure)"
+    - done
+
+  cors:
+    allow_origins: "*"
+    allow_methods: "*"
+    allow_headers: "*"
+    allow_credentials: true
+    note: Restrict origins in production deployments.
+
+  environment_variables:
+    required:
+      AZURE_OPENAI_ENDPOINT: Azure OpenAI endpoint URL (or APIM gateway URL).
+    optional:
+      AZURE_OPENAI_DEPLOYMENT: Chat deployment name. Defaults to `gpt-4o`.
+      AZURE_OPENAI_API_VERSION: API version. Defaults to `2024-10-21`.
+      AZURE_OPENAI_API_KEY: API key. If unset, `DefaultAzureCredential` is used.
+      APPLICATIONINSIGHTS_CONNECTION_STRING: Enables OpenTelemetry export.
+      DEBUG_OPENAI: Set to `1` to enable HTTP-level OpenAI SDK logging.
+
+  deployment:
+    local_development:
+      command: "uvicorn main:app --reload --port 8000"
+    azure_app_service:
+      port: 8000
+      startup_command: "gunicorn -w 2 -k uvicorn.workers.UvicornWorker -b 0.0.0.0:8000 main:app"
